@@ -25,12 +25,22 @@ export class S3CompatibleStorage implements ObjectStorage {
 
     if (!env.STORAGE_ENDPOINT) {
       throw new Error(
-        `STORAGE_ENDPOINT is required when STORAGE_PROVIDER=${this.providerName}`
+        `STORAGE_ENDPOINT (or R2_ENDPOINT) is required when STORAGE_PROVIDER=${this.providerName}. Example: https://<ACCOUNT_ID>.r2.cloudflarestorage.com`
       );
     }
     if (!env.STORAGE_ACCESS_KEY_ID || !env.STORAGE_SECRET_ACCESS_KEY) {
       throw new Error(
         `STORAGE_ACCESS_KEY_ID and STORAGE_SECRET_ACCESS_KEY are required when STORAGE_PROVIDER=${this.providerName}`
+      );
+    }
+
+    try {
+      // Fail with a clear message instead of opaque "Invalid URL" from the AWS SDK.
+      // eslint-disable-next-line no-new
+      new URL(env.STORAGE_ENDPOINT);
+    } catch {
+      throw new Error(
+        `STORAGE_ENDPOINT is not a valid URL: "${env.STORAGE_ENDPOINT}". Use https://<ACCOUNT_ID>.r2.cloudflarestorage.com (no /bucket suffix).`
       );
     }
 

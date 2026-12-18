@@ -69,6 +69,10 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  console.error('[server] failed to start:', error instanceof Error ? error.message : error);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error('[server] failed to start:', message);
+  if (error instanceof Error && error.stack) {
+    console.error(error.stack);
+  }
   process.exit(1);
 });

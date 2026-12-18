@@ -43,47 +43,72 @@ function normalizeStorageEnv(
   return next;
 }
 
+/** Render/dashboard often sets env vars to "" — treat blank as unset so defaults apply. */
+const emptyToUndefined = (v: unknown) =>
+  v === '' || v === null || v === undefined ? undefined : v;
+
+const optionalUrl = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .url()
+    .optional()
+    .transform((v) => (v ? v.replace(/\/$/, '') : undefined))
+);
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
-  MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
-  REDIS_URL: z.string().min(1).default('redis://127.0.0.1:6379'),
+  MONGODB_URI: z.preprocess(
+    emptyToUndefined,
+    z.string().min(1, 'MONGODB_URI is required')
+  ),
+  REDIS_URL: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .min(1)
+      .refine(
+        (v) => {
+          try {
+            // eslint-disable-next-line no-new
+            new URL(v);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        { message: 'REDIS_URL must be a valid redis:// or rediss:// URL' }
+      )
+      .default('redis://127.0.0.1:6379')
+  ),
   JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
   JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('30d'),
-  FRONTEND_URL: z.string().url().default('http://localhost:3000'),
-  /** Absolute API origin for signed storage URLs (mobile clients need this). */
-  PUBLIC_API_BASE_URL: z
-    .string()
-    .optional()
-    .transform((v) => (v && v.trim() ? v.replace(/\/$/, '') : undefined)),
-  COOKIE_DOMAIN: z.string().optional(),
+  FRONTEND_URL: z.preprocess(
+    emptyToUndefined,
+    z.string().url().default('http://localhost:3000')
+  ),
+  /** Absolute API origin for signed storage URLs / health self-ping. */
+  PUBLIC_API_BASE_URL: optionalUrl,
+  COOKIE_DOMAIN: z.preprocess(emptyToUndefined, z.string().optional()),
   COOKIE_SECURE: z
     .string()
     .optional()
-    .transform((v) => (v == null ? undefined : v === 'true')),
-  CORS_ORIGINS: z.string().optional(),
-  SMTP_HOST: z
-    .string()
-    .optional()
-    .transform((v) => (v && v.trim() ? v : undefined)),
+    .transform((v) => (v == null || v === '' ? undefined : v === 'true')),
+  CORS_ORIGINS: z.preprocess(emptyToUndefined, z.string().optional()),
+  SMTP_HOST: z.preprocess(
+    emptyToUndefined,
+    z.string().optional()
+  ),
   SMTP_PORT: z.preprocess(
     (v) => (v === '' || v == null ? undefined : v),
     z.coerce.number().int().positive().optional()
   ),
-  SMTP_USER: z
-    .string()
-    .optional()
-    .transform((v) => (v && v.trim() ? v : undefined)),
-  SMTP_PASSWORD: z
-    .string()
-    .optional()
-    .transform((v) => (v && v.trim() ? v : undefined)),
-  SMTP_FROM: z
-    .string()
-    .optional()
-    .transform((v) => (v && v.trim() ? v : undefined)),
+  SMTP_USER: z.preprocess(emptyToUndefined, z.string().optional()),
+  SMTP_PASSWORD: z.preprocess(emptyToUndefined, z.string().optional()),
+  SMTP_FROM: z.preprocess(emptyToUndefined, z.string().optional()),
   ARGON2_MEMORY_COST: z.coerce.number().int().positive().default(19456),
   ARGON2_TIME_COST: z.coerce.number().int().positive().default(2),
   ARGON2_PARALLELISM: z.coerce.number().int().positive().default(1),
@@ -95,21 +120,18 @@ const envSchema = z.object({
 
   // Object storage (S3 / R2 / local). R2_* aliases are normalized in loadEnv().
   STORAGE_PROVIDER: z.enum(['local', 's3', 'r2']).default('local'),
-  STORAGE_BUCKET: z.string().optional(),
-  STORAGE_REGION: z.string().optional(),
-  STORAGE_ENDPOINT: z.string().optional(),
-  STORAGE_ACCESS_KEY_ID: z.string().optional(),
-  STORAGE_SECRET_ACCESS_KEY: z.string().optional(),
+  STORAGE_BUCKET: z.preprocess(emptyToUndefined, z.string().optional()),
+  STORAGE_REGION: z.preprocess(emptyToUndefined, z.string().optional()),
+  STORAGE_ENDPOINT: optionalUrl,
+  STORAGE_ACCESS_KEY_ID: z.preprocess(emptyToUndefined, z.string().optional()),
+  STORAGE_SECRET_ACCESS_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   STORAGE_FORCE_PATH_STYLE: z
     .string()
     .optional()
     .transform((v) => v === 'true'),
-  /** Optional public CDN/base URL for objects (R2 custom domain / r2.dev). Leave empty for signed URLs. */
-  STORAGE_PUBLIC_URL: z
-    .string()
-    .optional()
-    .transform((v) => (v && v.trim() ? v.replace(/\/$/, '') : undefined)),
-  LOCAL_STORAGE_DIR: z.string().optional(),
+  /** Optional public CDN/base URL for objects (R2 custom domain / r2.dev). */
+  STORAGE_PUBLIC_URL: optionalUrl,
+  LOCAL_STORAGE_DIR: z.preprocess(emptyToUndefined, z.string().optional()),
   STORAGE_UPLOAD_URL_EXPIRES_SECONDS: z.coerce.number().int().positive().default(900),
   STORAGE_READ_URL_EXPIRES_SECONDS: z.coerce.number().int().positive().default(300),
   MAX_PDF_BYTES: z.coerce.number().int().positive().default(104857600),
@@ -129,7 +151,7 @@ const envSchema = z.object({
   REQUIRE_CHAPTER_APPROVAL_TO_PUBLISH: z
     .string()
     .optional()
-    .transform((v) => (v == null ? true : v === 'true')),
+    .transform((v) => (v == null || v === '' ? true : v === 'true')),
   OCR_PROVIDER: z.enum(['none', 'stub', 'tesseract']).default('none'),
   DISABLE_BOOK_QUEUE: z
     .string()
