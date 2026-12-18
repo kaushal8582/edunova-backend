@@ -8,7 +8,9 @@ import {
   bookIdParamsSchema,
   categoryIdParamsSchema,
   chapterIdParamsSchema,
+  completeCoverUploadSchema,
   completeUploadSchema,
+  coverUploadUrlSchema,
   createBookSchema,
   createCategorySchema,
   createChapterSchema,
@@ -22,6 +24,14 @@ import {
   uploadUrlsSchema,
   versionIdParamsSchema,
 } from '../validators/admin-book.validators';
+import {
+  chapterCompleteUploadSchema,
+  chapterContentParamsSchema,
+  chapterUploadUrlsSchema,
+  reorderPagesSchema,
+  reorderSourcesSchema,
+  sourceFileParamsSchema,
+} from '../validators/chapter-content.validators';
 
 const router = Router();
 router.use(authenticate);
@@ -77,6 +87,18 @@ router.patch(
   authorize(Permission.BOOK_UPDATE),
   validateRequest({ params: bookIdParamsSchema, body: updateBookSchema }),
   ctrl.updateBook
+);
+router.post(
+  '/books/:bookId/cover/upload-url',
+  authorize(Permission.BOOK_UPDATE),
+  validateRequest({ params: bookIdParamsSchema, body: coverUploadUrlSchema }),
+  ctrl.createCoverUploadUrl
+);
+router.post(
+  '/books/:bookId/cover/complete',
+  authorize(Permission.BOOK_UPDATE),
+  validateRequest({ params: bookIdParamsSchema, body: completeCoverUploadSchema }),
+  ctrl.completeCoverUpload
 );
 router.delete(
   '/books/:bookId',
@@ -190,6 +212,68 @@ router.post(
   authorize(Permission.BOOK_PUBLISH),
   validateRequest({ params: chapterIdParamsSchema, body: rejectChapterSchema }),
   ctrl.rejectChapter
+);
+
+// Chapter content (PDF / image uploads → OCR → searchable chapter PDF)
+router.post(
+  '/books/:bookId/chapters/:chapterId/content/upload-urls',
+  authorize(Permission.BOOK_UPDATE),
+  validateRequest({ params: chapterContentParamsSchema, body: chapterUploadUrlsSchema }),
+  ctrl.createChapterContentUploadUrls
+);
+router.post(
+  '/books/:bookId/chapters/:chapterId/content/complete-upload',
+  authorize(Permission.BOOK_UPDATE),
+  validateRequest({ params: chapterContentParamsSchema, body: chapterCompleteUploadSchema }),
+  ctrl.completeChapterContentUpload
+);
+router.get(
+  '/books/:bookId/chapters/:chapterId/content',
+  authorize(Permission.BOOK_READ),
+  validateRequest({ params: chapterContentParamsSchema }),
+  ctrl.getChapterContent
+);
+router.get(
+  '/books/:bookId/chapters/:chapterId/content/status',
+  authorize(Permission.BOOK_READ),
+  validateRequest({ params: chapterContentParamsSchema }),
+  ctrl.getChapterContentStatus
+);
+router.get(
+  '/books/:bookId/chapters/:chapterId/pages',
+  authorize(Permission.BOOK_READ),
+  validateRequest({ params: chapterContentParamsSchema }),
+  ctrl.listChapterPages
+);
+router.patch(
+  '/books/:bookId/chapters/:chapterId/content/sources/reorder',
+  authorize(Permission.BOOK_UPDATE),
+  validateRequest({ params: chapterContentParamsSchema, body: reorderSourcesSchema }),
+  ctrl.reorderChapterSources
+);
+router.patch(
+  '/books/:bookId/chapters/:chapterId/pages/reorder',
+  authorize(Permission.BOOK_UPDATE),
+  validateRequest({ params: chapterContentParamsSchema, body: reorderPagesSchema }),
+  ctrl.reorderChapterPages
+);
+router.delete(
+  '/books/:bookId/chapters/:chapterId/content/:sourceFileId',
+  authorize(Permission.BOOK_UPDATE),
+  validateRequest({ params: sourceFileParamsSchema }),
+  ctrl.deleteChapterSourceFile
+);
+router.post(
+  '/books/:bookId/chapters/:chapterId/content/regenerate',
+  authorize(Permission.BOOK_UPDATE),
+  validateRequest({ params: chapterContentParamsSchema }),
+  ctrl.regenerateChapterContent
+);
+router.get(
+  '/books/:bookId/chapters/:chapterId/content/preview',
+  authorize(Permission.BOOK_READ),
+  validateRequest({ params: chapterContentParamsSchema }),
+  ctrl.previewChapterContent
 );
 
 export default router;

@@ -24,6 +24,15 @@ export function getObjectStorage(): ObjectStorage {
   return storageSingleton;
 }
 
+/** Human-readable storage mode for startup logs. */
+export function describeObjectStorage(): string {
+  const env = getEnv();
+  if (env.STORAGE_PROVIDER === 'local' || isTest() || !env.STORAGE_BUCKET) {
+    return `local (${env.LOCAL_STORAGE_DIR || '.storage'})`;
+  }
+  return `${env.STORAGE_PROVIDER} bucket=${env.STORAGE_BUCKET} endpoint=${env.STORAGE_ENDPOINT || 'default'}`;
+}
+
 /** Test helper */
 export function setObjectStorage(storage: ObjectStorage | null): void {
   storageSingleton = storage;
@@ -54,4 +63,82 @@ export function buildChapterContentKey(params: {
   format: string;
 }): string {
   return `books/${params.bookId}/versions/${params.versionId}/chapters/${params.chapterId}/${params.format.toLowerCase()}.txt`;
+}
+
+export function buildChapterSourceKey(params: {
+  bookId: string;
+  versionId: string;
+  chapterId: string;
+  sourceFileId: string;
+  filename: string;
+}): string {
+  const safeName = params.filename
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/^\.+/, '')
+    .slice(0, 180);
+  return `books/${params.bookId}/versions/${params.versionId}/chapters/${params.chapterId}/sources/${params.sourceFileId}-${safeName}`;
+}
+
+export function buildChapterPageImageKey(params: {
+  bookId: string;
+  versionId: string;
+  chapterId: string;
+  sourceFileId: string;
+  sourcePageNumber: number;
+}): string {
+  return `books/${params.bookId}/versions/${params.versionId}/chapters/${params.chapterId}/pages/${params.sourceFileId}-p${params.sourcePageNumber}.png`;
+}
+
+export function buildChapterOcrJsonKey(params: {
+  bookId: string;
+  versionId: string;
+  chapterId: string;
+  sourceFileId: string;
+  sourcePageNumber: number;
+}): string {
+  return `books/${params.bookId}/versions/${params.versionId}/chapters/${params.chapterId}/ocr/${params.sourceFileId}-p${params.sourcePageNumber}.json`;
+}
+
+export function buildChapterFinalPdfKey(params: {
+  bookId: string;
+  versionId: string;
+  chapterId: string;
+}): string {
+  return `books/${params.bookId}/versions/${params.versionId}/chapters/${params.chapterId}/final/chapter-${params.chapterId}.pdf`;
+}
+
+export function buildPyqImportFileKey(params: {
+  paperId: string;
+  importJobId: string;
+  fileId: string;
+  filename: string;
+}): string {
+  const safeName = params.filename
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/^\.+/, '')
+    .slice(0, 180);
+  return `pyq/papers/${params.paperId}/imports/${params.importJobId}/${params.fileId}-${safeName}`;
+}
+
+export function buildPyqPaperPdfKey(params: {
+  paperYear?: number | null;
+  uniqueId: string;
+  filename: string;
+}): string {
+  const safeName = params.filename
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/^\.+/, '')
+    .slice(0, 140);
+  const yearSeg = params.paperYear ? String(params.paperYear) : 'general';
+  return `pyq/papers/${yearSeg}/${params.uniqueId}-${safeName || 'paper.pdf'}`;
+}
+
+export function buildQuizImageKey(params: {
+  quizSetId: string;
+  scope: 'questions' | 'options' | 'explanations';
+  uniqueId: string;
+  extension: string;
+}): string {
+  const safeExt = params.extension.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'png';
+  return `quiz/${params.quizSetId}/${params.scope}/${params.uniqueId}.${safeExt}`;
 }

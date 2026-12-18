@@ -18,6 +18,18 @@ export const Permission = {
   BOOK_UPDATE: 'BOOK_UPDATE',
   BOOK_PUBLISH: 'BOOK_PUBLISH',
   BOOK_DELETE: 'BOOK_DELETE',
+  /** PYQ academic structure (exams, subjects, syllabi, chapters, topics). */
+  PYQ_ACADEMIC_READ: 'PYQ_ACADEMIC_READ',
+  PYQ_ACADEMIC_WRITE: 'PYQ_ACADEMIC_WRITE',
+  /** PYQ questions & papers. */
+  PYQ_QUESTION_READ: 'PYQ_QUESTION_READ',
+  PYQ_QUESTION_WRITE: 'PYQ_QUESTION_WRITE',
+  PYQ_QUESTION_PUBLISH: 'PYQ_QUESTION_PUBLISH',
+  /** Sets & Quiz module. */
+  QUIZ_READ: 'QUIZ_READ',
+  QUIZ_WRITE: 'QUIZ_WRITE',
+  QUIZ_PUBLISH: 'QUIZ_PUBLISH',
+  QUIZ_DELETE: 'QUIZ_DELETE',
   AUDIT_LOG_READ: 'AUDIT_LOG_READ',
   PLATFORM_SETTINGS_UPDATE: 'PLATFORM_SETTINGS_UPDATE',
 } as const;
@@ -35,6 +47,15 @@ const CONTENT_ADMIN_PERMISSIONS: Permission[] = [
   Permission.BOOK_UPDATE,
   Permission.BOOK_PUBLISH,
   Permission.BOOK_DELETE,
+  Permission.PYQ_ACADEMIC_READ,
+  Permission.PYQ_ACADEMIC_WRITE,
+  Permission.PYQ_QUESTION_READ,
+  Permission.PYQ_QUESTION_WRITE,
+  Permission.PYQ_QUESTION_PUBLISH,
+  Permission.QUIZ_READ,
+  Permission.QUIZ_WRITE,
+  Permission.QUIZ_PUBLISH,
+  Permission.QUIZ_DELETE,
 ];
 
 /**
@@ -48,6 +69,9 @@ const SUPPORT_ADMIN_PERMISSIONS: Permission[] = [
   Permission.USER_SESSION_READ,
   Permission.USER_SESSION_REVOKE,
   Permission.BOOK_READ, // read-only book info for support
+  Permission.PYQ_ACADEMIC_READ, // view academic taxonomy for support
+  Permission.PYQ_QUESTION_READ, // view questions for support / report review
+  Permission.QUIZ_READ, // read-only quiz info for support
 ];
 
 /** VIEWER has no admin permissions — self-service routes use authenticate only. */

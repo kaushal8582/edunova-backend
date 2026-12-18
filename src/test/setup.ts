@@ -39,7 +39,7 @@ beforeAll(async () => {
     STORAGE_PROVIDER: 'local',
     DISABLE_BOOK_QUEUE: 'true',
     REQUIRE_CHAPTER_APPROVAL_TO_PUBLISH: 'false',
-    OCR_PROVIDER: 'none',
+    OCR_PROVIDER: 'stub',
   });
 
   setRedisClient(redis as unknown as import('ioredis').default);

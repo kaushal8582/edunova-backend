@@ -3,18 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { Book } from '../models/book.model';
 import { BookVersion } from '../models/book-version.model';
-import { BookChapter } from '../models/book-chapter.model';
-import { ChapterContent } from '../models/chapter-content.model';
 import { BookFormat, BookStatus, BookVersionProcessingStatus } from '../../shared/constants';
-import {
-  ChapterContentExtractionStatus,
-  EbookProcessingStage,
-} from '../../../constants/ebook.constants';
-import { buildChapterContentKey, getObjectStorage } from '../../../infrastructure/storage';
+import { EbookProcessingStage } from '../../../constants/ebook.constants';
+import { getObjectStorage } from '../../../infrastructure/storage';
 import type { ProcessBookVersionJobData } from '../../../infrastructure/queues/bullmq';
 import { extractPdfChapters } from '../processors/pdf.processor';
 import { extractEpubChapters } from '../processors/epub.processor';
-import { replaceAutoDetectedChapters } from '../services/admin-chapter.service';
 
 async function withTempFile(
   prefix: string,
@@ -32,8 +26,9 @@ async function withTempFile(
 }
 
 /**
- * Idempotent book-version processor.
- * Does not overwrite APPROVED auto chapters (handled in replaceAutoDetectedChapters).
+ * Book-version processor — metadata only.
+ * Does NOT auto-detect / create chapters. Admins add chapters manually and upload
+ * chapter-wise content (OCR / searchable PDF) from Admin.
  */
 export async function processBookVersionJob(
   data: ProcessBookVersionJobData
@@ -68,7 +63,6 @@ export async function processBookVersionJob(
   );
 
   try {
-    let totalChapters = 0;
     let totalWords = 0;
     let hasToc = false;
     let pageCount: number | undefined;
@@ -79,7 +73,7 @@ export async function processBookVersionJob(
       version.processingProgress = {
         ...version.processingProgress,
         currentStage: EbookProcessingStage.EXTRACTING_METADATA,
-        progressPercentage: 30,
+        progressPercentage: 40,
       };
       await version.save();
 
@@ -90,20 +84,17 @@ export async function processBookVersionJob(
       });
 
       if (formatEntry.format === BookFormat.PDF) {
-        version.processingProgress = {
-          ...version.processingProgress,
-          currentStage: EbookProcessingStage.EXTRACTING_CHAPTERS,
-          progressPercentage: 50,
-        };
-        await version.save();
-
         const pdf = await extractPdfChapters(buffer);
         pageCount = pdf.pageCount;
         formatEntry.pageCount = pdf.pageCount;
         formatEntry.processingMetadata = {
           extractor: 'pdf-parse',
           extractorVersion: '1',
-          extra: pdf.metadata,
+          extra: {
+            ...pdf.metadata,
+            autoChapterExtraction: false,
+            outlineChapterCandidates: pdf.chapters.length,
+          },
         };
         ocrStatus = pdf.ocrStatus;
         totalWords += pdf.wordCount;
@@ -112,7 +103,7 @@ export async function processBookVersionJob(
           version.processingErrors.push({
             code: 'OCR_UNAVAILABLE',
             message:
-              'PDF appears scanned/image-based and OCR is not configured. Chapters were not fully extracted.',
+              'PDF appears scanned/image-based. Chapters are manual — upload chapter content and regenerate OCR per chapter in Admin.',
             format: BookFormat.PDF,
             occurredAt: new Date(),
           });
@@ -121,122 +112,44 @@ export async function processBookVersionJob(
             currentStage: EbookProcessingStage.OCR_REQUIRED,
             ocrStatus: 'UNAVAILABLE',
           };
-        } else if (pdf.chapters.length) {
-          const count = await replaceAutoDetectedChapters({
-            bookId: data.bookId,
-            versionId: data.versionId,
-            chapters: pdf.chapters,
-          });
-          totalChapters = Math.max(totalChapters, count);
         }
+        // Intentionally skip auto chapter creation (outline / heading detect).
       }
 
       if (formatEntry.format === BookFormat.EPUB) {
-        version.processingProgress = {
-          ...version.processingProgress,
-          currentStage: EbookProcessingStage.EXTRACTING_CHAPTERS,
-          progressPercentage: 55,
-        };
-        await version.save();
-
         const epub = await extractEpubChapters(buffer);
         hasToc = hasToc || epub.hasToc;
         totalWords += epub.wordCount;
         formatEntry.processingMetadata = {
           extractor: 'epub-jszip',
           extractorVersion: '1',
-          extra: epub.metadata,
-        };
-
-        // If PDF chapters already exist, merge EPUB locations onto matching titles where possible;
-        // otherwise create from EPUB nav.
-        const existingCount = await BookChapter.countDocuments({
-          bookVersionId: version._id,
-          status: { $ne: 'REJECTED' },
-        });
-        if (existingCount === 0 && epub.chapters.length) {
-          const count = await replaceAutoDetectedChapters({
-            bookId: data.bookId,
-            versionId: data.versionId,
-            chapters: epub.chapters.map((c) => ({
-              ...c,
-              formatLocations: c.formatLocations as never,
-            })),
-          });
-          totalChapters = Math.max(totalChapters, count);
-        }
-      }
-    }
-
-    version.processingProgress = {
-      ...version.processingProgress,
-      currentStage: EbookProcessingStage.EXTRACTING_TEXT,
-      progressPercentage: 75,
-      totalPages: pageCount,
-      extractedChapters: totalChapters,
-      ocrStatus,
-    };
-    await version.save();
-
-    // Store short extracted text references for approved/pending chapters (first N).
-    const chapters = await BookChapter.find({ bookVersionId: version._id })
-      .sort({ order: 1 })
-      .limit(50)
-      .lean();
-
-    for (const chapter of chapters) {
-      for (const formatEntry of version.formats) {
-        const key = buildChapterContentKey({
-          bookId: data.bookId,
-          versionId: data.versionId,
-          chapterId: chapter._id.toString(),
-          format: formatEntry.format,
-        });
-        const excerpt = `Chapter: ${chapter.title}`;
-        await storage.putObject({
-          key,
-          body: Buffer.from(excerpt, 'utf8'),
-          contentType: 'text/plain; charset=utf-8',
-        });
-        await ChapterContent.findOneAndUpdate(
-          { chapterId: chapter._id, format: formatEntry.format },
-          {
-            $set: {
-              bookId: data.bookId,
-              bookVersionId: data.versionId,
-              chapterId: chapter._id,
-              format: formatEntry.format,
-              contentStorageKey: key,
-              extractedText: excerpt,
-              extractionStatus: ChapterContentExtractionStatus.COMPLETED,
-              wordCount: excerpt.split(/\s+/).length,
-              metadata: {
-                pageStart: chapter.formatLocations?.pdf?.startPage,
-                pageEnd: chapter.formatLocations?.pdf?.endPage,
-                href: chapter.formatLocations?.epub?.startHref,
-                ocrUsed: false,
-              },
-            },
+          extra: {
+            ...epub.metadata,
+            autoChapterExtraction: false,
+            navChapterCandidates: epub.chapters.length,
           },
-          { upsert: true, returnDocument: 'after' }
-        );
+        };
+        // Intentionally skip auto chapter creation from EPUB nav.
       }
     }
 
     version.markModified('formats');
     version.processingStatus = BookVersionProcessingStatus.COMPLETED;
     version.extractionMetadata = {
-      chapterCount: totalChapters,
+      chapterCount: 0,
       wordCount: totalWords,
       hasToc,
-      extra: { processor: 'book-processor-v1' },
+      extra: {
+        processor: 'book-processor-v2-manual-chapters',
+        autoChapterExtraction: false,
+      },
     };
     version.processingProgress = {
       currentStage: EbookProcessingStage.REVIEW_REQUIRED,
       progressPercentage: 100,
       processedPages: pageCount,
       totalPages: pageCount,
-      extractedChapters: totalChapters,
+      extractedChapters: 0,
       startedAt,
       completedAt: new Date(),
       ocrStatus,

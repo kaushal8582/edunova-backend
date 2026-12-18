@@ -3,6 +3,7 @@ export * from './book-version.model';
 export * from './book-category.model';
 export * from './book-chapter.model';
 export * from './chapter-content.model';
+export * from './chapter-page.model';
 export * from './book-access.model';
 export * from './reading-progress.model';
 export * from './bookmark.model';

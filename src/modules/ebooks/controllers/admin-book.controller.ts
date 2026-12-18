@@ -4,8 +4,11 @@ import { getClientIp, getUserAgent } from '../../../utils/client';
 import * as adminBookService from '../services/admin-book.service';
 import * as adminChapterService from '../services/admin-chapter.service';
 import * as adminCategoryService from '../services/admin-category.service';
+import * as adminChapterContentService from '../services/admin-chapter-content.service';
 import type {
+  CompleteCoverUploadInput,
   CompleteUploadInput,
+  CoverUploadUrlInput,
   CreateBookInput,
   CreateCategoryInput,
   CreateChapterInput,
@@ -17,6 +20,12 @@ import type {
   UpdateChapterInput,
   UploadUrlsInput,
 } from '../validators/admin-book.validators';
+import type {
+  ChapterCompleteUploadInput,
+  ChapterUploadUrlsInput,
+  ReorderPagesInput,
+  ReorderSourcesInput,
+} from '../validators/chapter-content.validators';
 
 export const createBook = asyncHandler(async (req, res) => {
   const data = await adminBookService.createBook({
@@ -47,6 +56,25 @@ export const updateBook = asyncHandler(async (req, res) => {
     userAgent: getUserAgent(req),
   });
   return sendSuccess(res, 200, 'Book updated', data);
+});
+
+export const createCoverUploadUrl = asyncHandler(async (req, res) => {
+  const data = await adminBookService.createCoverUploadUrl({
+    bookId: String(req.params.bookId),
+    input: req.body as CoverUploadUrlInput,
+  });
+  return sendSuccess(res, 200, 'Cover upload URL created', data);
+});
+
+export const completeCoverUpload = asyncHandler(async (req, res) => {
+  const data = await adminBookService.completeCoverUpload({
+    adminId: req.user!.id,
+    bookId: String(req.params.bookId),
+    input: req.body as CompleteCoverUploadInput,
+    ipAddress: getClientIp(req),
+    userAgent: getUserAgent(req),
+  });
+  return sendSuccess(res, 200, 'Cover uploaded', data);
 });
 
 export const deleteBook = asyncHandler(async (req, res) => {
@@ -263,4 +291,99 @@ export const deleteCategory = asyncHandler(async (req, res) => {
     userAgent: getUserAgent(req),
   });
   return sendSuccess(res, 200, 'Category deleted', data);
+});
+
+export const createChapterContentUploadUrls = asyncHandler(async (req, res) => {
+  const data = await adminChapterContentService.createChapterUploadUrls({
+    adminId: req.user!.id,
+    bookId: String(req.params.bookId),
+    chapterId: String(req.params.chapterId),
+    input: req.body as ChapterUploadUrlsInput,
+  });
+  return sendSuccess(res, 200, 'Chapter upload URLs created', data);
+});
+
+export const completeChapterContentUpload = asyncHandler(async (req, res) => {
+  const data = await adminChapterContentService.completeChapterUpload({
+    adminId: req.user!.id,
+    bookId: String(req.params.bookId),
+    chapterId: String(req.params.chapterId),
+    input: req.body as ChapterCompleteUploadInput,
+    ipAddress: getClientIp(req),
+    userAgent: getUserAgent(req),
+  });
+  return sendSuccess(res, 200, 'Chapter upload completed', data);
+});
+
+export const getChapterContent = asyncHandler(async (req, res) => {
+  const data = await adminChapterContentService.getChapterContent(
+    String(req.params.bookId),
+    String(req.params.chapterId)
+  );
+  return sendSuccess(res, 200, 'Chapter content retrieved', data);
+});
+
+export const getChapterContentStatus = asyncHandler(async (req, res) => {
+  const data = await adminChapterContentService.getChapterContentStatus(
+    String(req.params.bookId),
+    String(req.params.chapterId)
+  );
+  return sendSuccess(res, 200, 'Chapter content status', data);
+});
+
+export const listChapterPages = asyncHandler(async (req, res) => {
+  const data = await adminChapterContentService.listChapterPages(
+    String(req.params.bookId),
+    String(req.params.chapterId)
+  );
+  return sendSuccess(res, 200, 'Chapter pages retrieved', data);
+});
+
+export const reorderChapterSources = asyncHandler(async (req, res) => {
+  const data = await adminChapterContentService.reorderChapterSources({
+    adminId: req.user!.id,
+    bookId: String(req.params.bookId),
+    chapterId: String(req.params.chapterId),
+    input: req.body as ReorderSourcesInput,
+  });
+  return sendSuccess(res, 200, 'Chapter sources reordered', data);
+});
+
+export const reorderChapterPages = asyncHandler(async (req, res) => {
+  const data = await adminChapterContentService.reorderChapterPages({
+    adminId: req.user!.id,
+    bookId: String(req.params.bookId),
+    chapterId: String(req.params.chapterId),
+    input: req.body as ReorderPagesInput,
+  });
+  return sendSuccess(res, 200, 'Chapter pages reordered', data);
+});
+
+export const deleteChapterSourceFile = asyncHandler(async (req, res) => {
+  const data = await adminChapterContentService.deleteChapterSourceFile({
+    adminId: req.user!.id,
+    bookId: String(req.params.bookId),
+    chapterId: String(req.params.chapterId),
+    sourceFileId: String(req.params.sourceFileId),
+    ipAddress: getClientIp(req),
+    userAgent: getUserAgent(req),
+  });
+  return sendSuccess(res, 200, 'Chapter source deleted', data);
+});
+
+export const regenerateChapterContent = asyncHandler(async (req, res) => {
+  const data = await adminChapterContentService.regenerateChapterContent({
+    adminId: req.user!.id,
+    bookId: String(req.params.bookId),
+    chapterId: String(req.params.chapterId),
+  });
+  return sendSuccess(res, 200, 'Chapter PDF regeneration started', data);
+});
+
+export const previewChapterContent = asyncHandler(async (req, res) => {
+  const data = await adminChapterContentService.previewChapterFinalPdf({
+    bookId: String(req.params.bookId),
+    chapterId: String(req.params.chapterId),
+  });
+  return sendSuccess(res, 200, 'Chapter PDF preview URL', data);
 });

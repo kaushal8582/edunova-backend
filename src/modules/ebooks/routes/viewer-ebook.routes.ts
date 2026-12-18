@@ -10,6 +10,7 @@ import {
   createBookmarkSchema,
   listBooksQuerySchema,
   openBookSchema,
+  openChapterParamsSchema,
   updateAnnotationSchema,
   updateBookmarkSchema,
   upsertProgressSchema,
@@ -46,6 +47,12 @@ booksRouter.post(
   authenticate,
   validateRequest({ params: bookIdParamsSchema, body: openBookSchema }),
   ctrl.openBook
+);
+booksRouter.post(
+  '/:bookId/chapters/:chapterId/open',
+  authenticate,
+  validateRequest({ params: openChapterParamsSchema }),
+  ctrl.openChapter
 );
 
 meBooksRouter.use(authenticate);

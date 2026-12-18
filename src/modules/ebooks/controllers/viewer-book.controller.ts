@@ -52,6 +52,15 @@ export const openBook = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, 'Book opened', data);
 });
 
+export const openChapter = asyncHandler(async (req, res) => {
+  const data = await viewerBookService.openChapter({
+    bookId: String(req.params.bookId),
+    chapterId: String(req.params.chapterId),
+    user: req.user!,
+  });
+  return sendSuccess(res, 200, 'Chapter opened', data);
+});
+
 export const listCategories = asyncHandler(async (_req, res) => {
   const data = await adminCategoryService.listActiveCategories();
   return sendSuccess(res, 200, 'Categories retrieved', { categories: data });

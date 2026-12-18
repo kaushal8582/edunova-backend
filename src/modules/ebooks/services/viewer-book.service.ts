@@ -1,6 +1,7 @@
 import { Book } from '../models/book.model';
 import { BookVersion } from '../models/book-version.model';
 import { BookChapter } from '../models/book-chapter.model';
+import { ChapterContent } from '../models/chapter-content.model';
 import { ReadingProgress } from '../models/reading-progress.model';
 import { Bookmark } from '../models/bookmark.model';
 import { Annotation } from '../models/annotation.model';
@@ -11,8 +12,6 @@ import {
   UserRole,
   UserStatus,
 } from '../../shared/constants';
-import { getEnv } from '../../../config/env';
-import { getObjectStorage } from '../../../infrastructure/storage';
 import { ApiError } from '../../../utils/ApiError';
 import { isValidObjectId } from '../../../utils/mongo';
 import {
@@ -21,7 +20,9 @@ import {
   serializeBookmark,
   serializeChapter,
   serializeProgress,
+  type SerializedViewerBook,
 } from '../utils/serializers';
+import { createAbsoluteDownloadUrl } from '../utils/signed-url';
 import { assertCanReadBook, evaluateBookAccess } from './book-access.service';
 import type {
   CreateAnnotationInput,
@@ -34,6 +35,26 @@ import type {
 } from '../validators/viewer-book.validators';
 
 type AuthUser = { id: string; role: UserRole; status: UserStatus };
+
+async function withCoverUrl(book: SerializedViewerBook): Promise<SerializedViewerBook> {
+  if (!book.cover?.storageKey) return book;
+  try {
+    const signed = await createAbsoluteDownloadUrl({
+      key: book.cover.storageKey,
+      expiresInSeconds: 3600,
+      filename: 'cover',
+    });
+    return {
+      ...book,
+      cover: {
+        ...book.cover,
+        url: signed.url,
+      },
+    };
+  } catch {
+    return book;
+  }
+}
 
 export async function listPublishedBooks(query: ListBooksQuery) {
   const filter: Record<string, unknown> = { status: BookStatus.PUBLISHED };
@@ -57,8 +78,9 @@ export async function listPublishedBooks(query: ListBooksQuery) {
     Book.countDocuments(filter),
   ]);
 
+  const serialized = await Promise.all(items.map((b) => withCoverUrl(serializeBookViewer(b))));
   return {
-    items: items.map(serializeBookViewer),
+    items: serialized,
     pagination: {
       page: query.page,
       limit: query.limit,
@@ -92,7 +114,7 @@ export async function getPublishedBook(bookId: string, user?: AuthUser | null) {
   });
 
   return {
-    book: serializeBookViewer(book),
+    book: await withCoverUrl(serializeBookViewer(book)),
     chapterCount,
     access: {
       allowed: access.allowed,
@@ -136,27 +158,94 @@ export async function openBook(params: {
   const version = await BookVersion.findById(book.currentVersionId).lean();
   if (!version) throw ApiError.notFound('Published version not found');
 
-  const format = params.input.format as BookFormat;
-  const entry = version.formats.find((f) => f.format === format);
+  const requested = params.input.format as BookFormat;
+  const entry =
+    version.formats.find((f) => f.format === requested) ||
+    version.formats.find((f) => f.format === BookFormat.PDF) ||
+    version.formats.find((f) => f.format === BookFormat.EPUB);
+
   if (!entry) {
-    throw ApiError.badRequest(`${format} is not available for this book`);
+    throw ApiError.badRequest(
+      'No book-level PDF/EPUB is available. Open an individual chapter instead, or upload a PDF on the book version in Admin.'
+    );
   }
 
-  const env = getEnv();
-  const storage = getObjectStorage();
-  const signed = await storage.createDownloadUrl({
+  const format = entry.format as BookFormat;
+  const signed = await createAbsoluteDownloadUrl({
     key: entry.storageKey,
-    expiresInSeconds: env.STORAGE_READ_URL_EXPIRES_SECONDS,
-    filename: entry.originalFileName,
+    filename: entry.originalFileName || undefined,
+    disposition: 'inline',
   });
 
   return {
-    book: serializeBookViewer(book),
+    book: await withCoverUrl(serializeBookViewer(book)),
     version: {
       id: version._id.toString(),
       versionNumber: version.versionNumber,
       format,
     },
+    signedUrl: signed.url,
+    expiresInSeconds: signed.expiresInSeconds,
+  };
+}
+
+export async function openChapter(params: {
+  bookId: string;
+  chapterId: string;
+  user: AuthUser;
+}) {
+  await assertCanReadBook({ bookId: params.bookId, user: params.user });
+
+  if (!isValidObjectId(params.chapterId)) {
+    throw ApiError.badRequest('Invalid chapter id');
+  }
+
+  const book = await Book.findById(params.bookId).lean();
+  if (!book || !book.currentVersionId) {
+    throw ApiError.notFound('Book not found');
+  }
+
+  const chapter = await BookChapter.findOne({
+    _id: params.chapterId,
+    bookId: params.bookId,
+    bookVersionId: book.currentVersionId,
+    status: ChapterStatus.APPROVED,
+  }).lean();
+  if (!chapter) {
+    throw ApiError.notFound('Chapter not found or not approved');
+  }
+
+  const content = await ChapterContent.findOne({ chapterId: chapter._id }).lean();
+  let storageKey = content?.finalPdfStorageKey || null;
+  let filename = content?.finalPdfFileName || `${chapter.title}.pdf`;
+
+  // Book-processor chapters often only have extracted text — fall back to the book PDF.
+  if (!storageKey) {
+    const version = await BookVersion.findById(book.currentVersionId).lean();
+    const entry =
+      version?.formats.find((f) => f.format === BookFormat.PDF) ||
+      version?.formats.find((f) => f.format === BookFormat.EPUB);
+    if (entry?.storageKey) {
+      storageKey = entry.storageKey;
+      filename = entry.originalFileName || filename;
+    }
+  }
+
+  if (!storageKey) {
+    throw ApiError.badRequest(
+      'This chapter has no PDF yet. Upload chapter content and regenerate in Admin, or upload a book-level PDF.'
+    );
+  }
+
+  const signed = await createAbsoluteDownloadUrl({
+    key: storageKey,
+    filename,
+    disposition: 'inline',
+  });
+
+  return {
+    book: await withCoverUrl(serializeBookViewer(book)),
+    chapter: serializeChapter(chapter),
     signedUrl: signed.url,
     expiresInSeconds: signed.expiresInSeconds,
   };

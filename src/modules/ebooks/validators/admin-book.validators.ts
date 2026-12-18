@@ -200,12 +200,35 @@ export const updateCategorySchema = createCategorySchema
 
 export const categoryIdParamsSchema = z.object({ categoryId: objectId });
 
+export const coverUploadUrlSchema = z
+  .object({
+    originalFileName: z.string().trim().min(1).max(512),
+    mimeType: z.string().trim().min(3).max(128),
+    sizeBytes: z.number().int().positive(),
+  })
+  .strict();
+
+export const completeCoverUploadSchema = z
+  .object({
+    storageKey: z
+      .string()
+      .trim()
+      .min(1)
+      .max(512)
+      .regex(/^[a-zA-Z0-9/_.:-]+$/),
+    mimeType: z.string().trim().min(3).max(128),
+    sizeBytes: z.number().int().positive().optional(),
+  })
+  .strict();
+
 export type CreateBookInput = z.infer<typeof createBookSchema>;
 export type UpdateBookInput = z.infer<typeof updateBookSchema>;
 export type ListAdminBooksQuery = z.infer<typeof listAdminBooksQuerySchema>;
 export type CreateVersionInput = z.infer<typeof createVersionSchema>;
 export type UploadUrlsInput = z.infer<typeof uploadUrlsSchema>;
 export type CompleteUploadInput = z.infer<typeof completeUploadSchema>;
+export type CoverUploadUrlInput = z.infer<typeof coverUploadUrlSchema>;
+export type CompleteCoverUploadInput = z.infer<typeof completeCoverUploadSchema>;
 export type CreateChapterInput = z.infer<typeof createChapterSchema>;
 export type UpdateChapterInput = z.infer<typeof updateChapterSchema>;
 export type ReorderChaptersInput = z.infer<typeof reorderChaptersSchema>;

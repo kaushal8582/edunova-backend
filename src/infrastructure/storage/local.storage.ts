@@ -2,7 +2,6 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, promises as
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createHash, randomBytes } from 'node:crypto';
-import { getEnv } from '../../config/env';
 import type { ObjectStorage, PutObjectInput, SignedUrlResult, StorageObjectMeta } from './storage.interface';
 
 /**
@@ -30,6 +29,21 @@ export class LocalObjectStorage implements ObjectStorage {
     return full;
   }
 
+  private publicBaseUrl(): string {
+    // Prefer absolute origin so mobile apps can open signed download URLs.
+    // Admin Vite still works with absolute http://localhost:4000/... or relative fallback.
+    try {
+      // Lazy require to avoid circular imports at module load in tests.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { getEnv } = require('../../config/env') as typeof import('../../config/env');
+      const base = getEnv().PUBLIC_API_BASE_URL;
+      if (base) return `${base}/api/v1/storage/local`;
+    } catch {
+      /* ignore */
+    }
+    return '/api/v1/storage/local';
+  }
+
   async createUploadUrl(params: {
     key: string;
     contentType: string;
@@ -41,9 +55,8 @@ export class LocalObjectStorage implements ObjectStorage {
       expiresAt: Date.now() + params.expiresInSeconds * 1000,
       mode: 'upload',
     });
-    const env = getEnv();
     return {
-      url: `${env.FRONTEND_URL.replace(/\/$/, '')}/__local_storage/upload/${token}`,
+      url: `${this.publicBaseUrl()}/upload/${token}`,
       key: params.key,
       expiresInSeconds: params.expiresInSeconds,
       headers: { 'Content-Type': params.contentType },
@@ -54,6 +67,7 @@ export class LocalObjectStorage implements ObjectStorage {
     key: string;
     expiresInSeconds: number;
     filename?: string;
+    disposition?: 'inline' | 'attachment';
   }): Promise<SignedUrlResult> {
     const token = randomBytes(24).toString('base64url');
     this.tokens.set(token, {
@@ -61,10 +75,12 @@ export class LocalObjectStorage implements ObjectStorage {
       expiresAt: Date.now() + params.expiresInSeconds * 1000,
       mode: 'download',
     });
-    const env = getEnv();
-    const q = params.filename ? `?filename=${encodeURIComponent(params.filename)}` : '';
+    const qs = new URLSearchParams();
+    if (params.filename) qs.set('filename', params.filename);
+    if (params.disposition === 'inline') qs.set('disposition', 'inline');
+    const q = qs.toString() ? `?${qs.toString()}` : '';
     return {
-      url: `${env.FRONTEND_URL.replace(/\/$/, '')}/__local_storage/download/${token}${q}`,
+      url: `${this.publicBaseUrl()}/download/${token}${q}`,
       key: params.key,
       expiresInSeconds: params.expiresInSeconds,
     };
@@ -78,6 +94,15 @@ export class LocalObjectStorage implements ObjectStorage {
       return null;
     }
     return { key: entry.key, mode: entry.mode };
+  }
+
+  consumeToken(token: string): { key: string; mode: 'upload' | 'download' } | null {
+    const resolved = this.resolveToken(token);
+    if (!resolved) return null;
+    if (resolved.mode === 'upload') {
+      this.tokens.delete(token);
+    }
+    return resolved;
   }
 
   async headObject(key: string): Promise<StorageObjectMeta | null> {

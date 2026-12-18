@@ -52,7 +52,13 @@ export function serializeBookViewer(book: WithId<IBook>) {
     authors: book.authors ?? [],
     publisher: book.publisher ?? null,
     language: book.language,
-    cover: book.cover ? { storageKey: book.cover.storageKey } : null,
+    cover: book.cover
+      ? {
+          storageKey: book.cover.storageKey,
+          mimeType: book.cover.mimeType ?? null,
+          url: null as string | null,
+        }
+      : null,
     categoryIds: (book.categoryIds ?? []).map((id) => id.toString()),
     subjects: book.subjects ?? [],
     tags: book.tags ?? [],
@@ -63,6 +69,8 @@ export function serializeBookViewer(book: WithId<IBook>) {
     publishedAt: book.publishedAt ?? null,
   };
 }
+
+export type SerializedViewerBook = ReturnType<typeof serializeBookViewer>;
 
 export function serializeVersion(version: WithId<IBookVersion>, opts?: { includeStorageKeys?: boolean }) {
   const includeKeys = opts?.includeStorageKeys ?? true;

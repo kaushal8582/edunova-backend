@@ -55,4 +55,9 @@ export const RedisKeys = {
   emailOtpCooldown: (email: string) => `auth:email-otp-cooldown:${email.toLowerCase()}`,
   passwordResetCooldown: (email: string) => `auth:pwd-reset-cooldown:${email.toLowerCase()}`,
   loginRate: (key: string) => `auth:login-rate:${key}`,
+  quizSetLeaderboard: (setId: string, page: number, limit: number) =>
+    `quiz:lb:set:${setId}:p${page}:l${limit}`,
+  quizScopedLeaderboard: (scope: string, scopeId: string, page: number, limit: number) =>
+    `quiz:lb:${scope}:${scopeId}:p${page}:l${limit}`,
+  quizLeaderboardVersion: (scopeKey: string) => `quiz:lb:ver:${scopeKey}`,
 } as const;

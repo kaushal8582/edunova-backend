@@ -37,6 +37,8 @@ export interface ObjectStorage {
     key: string;
     expiresInSeconds: number;
     filename?: string;
+    /** inline = browser preview; attachment = force download (default). */
+    disposition?: 'inline' | 'attachment';
   }): Promise<SignedUrlResult>;
 
   headObject(key: string): Promise<StorageObjectMeta | null>;

@@ -19,18 +19,34 @@ export class S3CompatibleStorage implements ObjectStorage {
     this.providerName = options?.providerName ?? env.STORAGE_PROVIDER;
     this.bucket = env.STORAGE_BUCKET!;
 
-    this.client = new S3Client({
+    // Cloudflare R2 requires path-style addressing with the account endpoint.
+    const forcePathStyle =
+      this.providerName === 'r2' ? true : Boolean(env.STORAGE_FORCE_PATH_STYLE);
+
+    if (!env.STORAGE_ENDPOINT) {
+      throw new Error(
+        `STORAGE_ENDPOINT is required when STORAGE_PROVIDER=${this.providerName}`
+      );
+    }
+    if (!env.STORAGE_ACCESS_KEY_ID || !env.STORAGE_SECRET_ACCESS_KEY) {
+      throw new Error(
+        `STORAGE_ACCESS_KEY_ID and STORAGE_SECRET_ACCESS_KEY are required when STORAGE_PROVIDER=${this.providerName}`
+      );
+    }
+
+    // R2 is picky about AWS SDK default flexible checksums on signed URLs.
+    const clientConfig = {
       region: env.STORAGE_REGION || 'auto',
-      endpoint: env.STORAGE_ENDPOINT || undefined,
-      forcePathStyle: Boolean(env.STORAGE_FORCE_PATH_STYLE),
-      credentials:
-        env.STORAGE_ACCESS_KEY_ID && env.STORAGE_SECRET_ACCESS_KEY
-          ? {
-              accessKeyId: env.STORAGE_ACCESS_KEY_ID,
-              secretAccessKey: env.STORAGE_SECRET_ACCESS_KEY,
-            }
-          : undefined,
-    });
+      endpoint: env.STORAGE_ENDPOINT,
+      forcePathStyle,
+      credentials: {
+        accessKeyId: env.STORAGE_ACCESS_KEY_ID,
+        secretAccessKey: env.STORAGE_SECRET_ACCESS_KEY,
+      },
+      requestChecksumCalculation: 'WHEN_REQUIRED' as const,
+      responseChecksumValidation: 'WHEN_REQUIRED' as const,
+    };
+    this.client = new S3Client(clientConfig);
   }
 
   async createUploadUrl(params: {
@@ -58,13 +74,18 @@ export class S3CompatibleStorage implements ObjectStorage {
     key: string;
     expiresInSeconds: number;
     filename?: string;
+    disposition?: 'inline' | 'attachment';
   }): Promise<SignedUrlResult> {
+    const mode = params.disposition === 'inline' ? 'inline' : 'attachment';
     const command = new GetObjectCommand({
       Bucket: this.bucket,
       Key: params.key,
       ResponseContentDisposition: params.filename
-        ? `attachment; filename="${params.filename.replace(/"/g, '')}"`
+        ? `${mode}; filename="${params.filename.replace(/"/g, '')}"`
         : undefined,
+      ...(params.disposition === 'inline' && params.filename?.toLowerCase().endsWith('.pdf')
+        ? { ResponseContentType: 'application/pdf' }
+        : {}),
     });
     const url = await getSignedUrl(this.client, command, {
       expiresIn: params.expiresInSeconds,

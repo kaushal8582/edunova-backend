@@ -27,6 +27,11 @@ export const openBookSchema = z
   })
   .strict();
 
+export const openChapterParamsSchema = z.object({
+  bookId: objectId,
+  chapterId: objectId,
+});
+
 export const upsertProgressSchema = z
   .object({
     bookVersionId: objectId,

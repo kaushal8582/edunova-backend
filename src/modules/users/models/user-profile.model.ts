@@ -24,6 +24,7 @@ export interface IUserProfileEducation {
   level?: EducationLevel;
   classOrYear?: string;
   institution?: string;
+  institutionId?: Types.ObjectId;
   board?: string;
   course?: string;
 }
@@ -72,6 +73,7 @@ const educationSchema = new Schema<IUserProfileEducation>(
     level: { type: String, enum: EDUCATION_LEVELS },
     classOrYear: { type: String, trim: true, maxlength: 64 },
     institution: { type: String, trim: true, maxlength: 256 },
+    institutionId: { type: Schema.Types.ObjectId, ref: MODEL_NAMES.Institution },
     board: { type: String, trim: true, maxlength: 128 },
     course: { type: String, trim: true, maxlength: 256 },
   },

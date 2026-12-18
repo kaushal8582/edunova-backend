@@ -17,16 +17,23 @@ import {
   ALLOWED_BOOK_MIME_TYPES,
   EbookProcessingStage,
 } from '../../../constants/ebook.constants';
-import { buildStorageKey, getObjectStorage } from '../../../infrastructure/storage';
+import {
+  buildCoverStorageKey,
+  buildStorageKey,
+  getObjectStorage,
+} from '../../../infrastructure/storage';
 import { enqueueBookVersionProcessing } from '../../../infrastructure/queues/bullmq';
 import { writeAdminAuditLog } from '../../admin/services/audit.service';
 import { ApiError } from '../../../utils/ApiError';
 import { isDuplicateKeyError, isValidObjectId } from '../../../utils/mongo';
 import { ensureUniqueSlug, slugify } from '../../../utils/slug';
 import { serializeBookAdmin, serializeVersion } from '../utils/serializers';
+import { createAbsoluteDownloadUrl } from '../utils/signed-url';
 import { processBookVersionJob } from '../workers/book-processor';
 import type {
+  CompleteCoverUploadInput,
   CompleteUploadInput,
+  CoverUploadUrlInput,
   CreateBookInput,
   CreateVersionInput,
   ListAdminBooksQuery,
@@ -143,7 +150,98 @@ export async function getBook(bookId: string) {
   assertBookId(bookId);
   const book = await Book.findById(bookId).lean();
   if (!book) throw ApiError.notFound('Book not found');
-  return serializeBookAdmin(book);
+  const serialized = serializeBookAdmin(book);
+  if (serialized.cover?.storageKey) {
+    try {
+      const signed = await createAbsoluteDownloadUrl({
+        key: serialized.cover.storageKey,
+        expiresInSeconds: 3600,
+        filename: 'cover',
+      });
+      return {
+        ...serialized,
+        cover: { ...serialized.cover, url: signed.url },
+      };
+    } catch {
+      return serialized;
+    }
+  }
+  return serialized;
+}
+
+const COVER_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/jpg']);
+
+export async function createCoverUploadUrl(params: {
+  bookId: string;
+  input: CoverUploadUrlInput;
+}) {
+  assertBookId(params.bookId);
+  const book = await Book.findById(params.bookId).lean();
+  if (!book) throw ApiError.notFound('Book not found');
+
+  const mime = params.input.mimeType.toLowerCase();
+  if (!COVER_MIME.has(mime)) {
+    throw ApiError.badRequest('Cover must be JPEG, PNG, or WebP');
+  }
+  const env = getEnv();
+  if (params.input.sizeBytes > env.MAX_COVER_BYTES) {
+    throw ApiError.badRequest(`Cover exceeds max size of ${env.MAX_COVER_BYTES} bytes`);
+  }
+
+  const key = buildCoverStorageKey(params.bookId, params.input.originalFileName);
+  const storage = getObjectStorage();
+  const signed = await storage.createUploadUrl({
+    key,
+    contentType: mime,
+    expiresInSeconds: env.STORAGE_UPLOAD_URL_EXPIRES_SECONDS,
+  });
+
+  return {
+    storageKey: key,
+    uploadUrl: signed.url.startsWith('http')
+      ? signed.url
+      : `${env.PUBLIC_API_BASE_URL || `http://127.0.0.1:${env.PORT}`}${signed.url}`,
+    expiresInSeconds: signed.expiresInSeconds,
+    headers: signed.headers ?? { 'Content-Type': mime },
+  };
+}
+
+export async function completeCoverUpload(params: {
+  adminId: string;
+  bookId: string;
+  input: CompleteCoverUploadInput;
+  ipAddress?: string;
+  userAgent?: string;
+}) {
+  assertBookId(params.bookId);
+  const book = await Book.findById(params.bookId);
+  if (!book) throw ApiError.notFound('Book not found');
+
+  const storage = getObjectStorage();
+  const meta = await storage.headObject(params.input.storageKey);
+  if (!meta) {
+    throw ApiError.badRequest('Cover file not found in storage — upload the file first');
+  }
+
+  book.cover = {
+    storageKey: params.input.storageKey,
+    mimeType: params.input.mimeType,
+    sizeBytes: params.input.sizeBytes ?? meta.sizeBytes,
+  };
+  book.updatedBy = params.adminId as never;
+  await book.save();
+
+  await writeAdminAuditLog({
+    adminId: params.adminId,
+    action: AdminAuditAction.BOOK_UPDATE,
+    resourceType: 'Book',
+    resourceId: book._id,
+    changes: { after: { coverStorageKey: params.input.storageKey } },
+    ipAddress: params.ipAddress,
+    userAgent: params.userAgent,
+  });
+
+  return getBook(params.bookId);
 }
 
 export async function updateBook(params: {
@@ -495,19 +593,21 @@ export async function completeUpload(params: {
     { $set: { status: BookStatus.PROCESSING, updatedBy: params.adminId } }
   );
 
-  const jobId = await enqueueBookVersionProcessing({
-    bookId: params.bookId,
-    versionId: params.versionId,
-    requestedBy: params.adminId,
-  });
+  let jobId: string | null = null;
+  try {
+    jobId = await enqueueBookVersionProcessing({
+      bookId: params.bookId,
+      versionId: params.versionId,
+      requestedBy: params.adminId,
+    });
+  } catch {
+    // Redis/queue unavailable — fall through to inline processing.
+    jobId = null;
+  }
 
-  // When the queue is disabled, leave status as UPLOADED so publish/manual
-  // chapter flows can proceed. Use retry-processing to run extraction inline.
-  if (
-    !jobId &&
-    env.DISABLE_BOOK_QUEUE !== true &&
-    process.env.NODE_ENV !== 'test'
-  ) {
+  // No worker job was queued (DISABLE_BOOK_QUEUE, tests, or Redis down).
+  // In non-test environments process inline so status does not stall at 10%.
+  if (!jobId && process.env.NODE_ENV !== 'test') {
     try {
       await processBookVersionJob({
         bookId: params.bookId,
@@ -568,16 +668,25 @@ export async function retryProcessing(params: {
   };
   await version.save();
 
-  const jobId = await enqueueBookVersionProcessing(
-    {
-      bookId: params.bookId,
-      versionId: params.versionId,
-      requestedBy: params.adminId,
-    },
-    { jobId: `book-version-${params.versionId}-retry-${Date.now()}` }
-  );
+  const env = getEnv();
+  let jobId: string | null = null;
+  try {
+    jobId = await enqueueBookVersionProcessing(
+      {
+        bookId: params.bookId,
+        versionId: params.versionId,
+        requestedBy: params.adminId,
+      },
+      { jobId: `book-version-${params.versionId}-retry-${Date.now()}` }
+    );
+  } catch {
+    jobId = null;
+  }
 
-  if (!jobId) {
+  // Always process inline when no queue job was created.
+  // Also process inline in development so "Retry" works even if a stale
+  // queue job exists but the worker process is not running.
+  if (!jobId || env.NODE_ENV === 'development') {
     try {
       await processBookVersionJob({
         bookId: params.bookId,

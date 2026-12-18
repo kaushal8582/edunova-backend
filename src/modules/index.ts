@@ -7,3 +7,4 @@ export * from './users';
 export * from './auth';
 export * from './ebooks';
 export * from './admin';
+export * from './pyq';
