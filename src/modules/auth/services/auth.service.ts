@@ -20,6 +20,7 @@ import {
 import { ApiError } from '../../../utils/ApiError';
 import { getClientIp, getUserAgent, isTrustedMobileClient } from '../../../utils/client';
 import { generateNumericOtp, generateSecureToken, hashToken } from '../../../utils/crypto';
+import { logIssuedOtp } from '../../../utils/otp-log';
 import { assertPasswordMatch, hashPassword } from '../../../utils/password';
 import { isDuplicateKeyError, withOptionalTransaction } from '../../../utils/mongo';
 import { serializeAuthMe, serializeSession, serializeUser } from '../../../utils/serializers';
@@ -49,8 +50,15 @@ async function storeEmailVerificationOtp(params: {
   userId: mongoose.Types.ObjectId | string;
   email: string;
   otp: string;
+  reason: 'register' | 'resend';
 }): Promise<void> {
   const env = getEnv();
+  logIssuedOtp({
+    type: `email-verify:${params.reason}`,
+    channel: 'email',
+    target: params.email,
+    code: params.otp,
+  });
   const tokenHash = hashToken(params.otp);
   const expiresAt = new Date(Date.now() + env.EMAIL_VERIFICATION_OTP_TTL_SECONDS * 1000);
 
@@ -117,6 +125,7 @@ export async function registerUser(input: RegisterInput) {
       userId: user._id,
       email: user.email,
       otp,
+      reason: 'register',
     });
 
     await sendVerificationEmail({
@@ -225,7 +234,7 @@ export async function resendVerification(input: ResendVerificationInput) {
 
   const profile = await UserProfile.findOne({ userId: user._id }).lean();
   const otp = generateNumericOtp(6);
-  await storeEmailVerificationOtp({ userId: user._id, email: user.email, otp });
+  await storeEmailVerificationOtp({ userId: user._id, email: user.email, otp, reason: 'resend' });
   await redis.set(cooldownKey, '1', 'EX', env.EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS);
 
   await sendVerificationEmail({
@@ -365,6 +374,12 @@ export async function forgotPassword(input: ForgotPasswordInput) {
   const user = await User.findOne({ email: input.email });
   if (user && user.status !== UserStatus.DELETED && user.authProvider === AuthProvider.LOCAL) {
     const rawToken = generateSecureToken(32);
+    logIssuedOtp({
+      type: 'password-reset',
+      channel: 'email',
+      target: user.email,
+      code: rawToken,
+    });
     const tokenHash = hashToken(rawToken);
     const expiresAt = new Date(Date.now() + env.PASSWORD_RESET_TTL_SECONDS * 1000);
 

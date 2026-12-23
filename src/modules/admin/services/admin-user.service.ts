@@ -6,6 +6,7 @@ import { CREATABLE_ADMIN_ROLES, Permission, roleHasPermission } from '../../../c
 import { sendAdminInviteEmail, sendVerificationEmail } from '../../../services/email/email.service';
 import { ApiError } from '../../../utils/ApiError';
 import { generateNumericOtp, hashToken } from '../../../utils/crypto';
+import { logIssuedOtp } from '../../../utils/otp-log';
 import { hashPassword } from '../../../utils/password';
 import { isDuplicateKeyError, isValidObjectId } from '../../../utils/mongo';
 import { serializeProfile, serializeSession, serializeUser } from '../../../utils/serializers';
@@ -196,6 +197,12 @@ export async function createAdmin(params: {
     });
 
     const otp = generateNumericOtp(6);
+    logIssuedOtp({
+      type: 'email-verify:admin-create',
+      channel: 'email',
+      target: user.email,
+      code: otp,
+    });
     const env = getEnv();
     const tokenHash = hashToken(otp);
     const expiresAt = new Date(Date.now() + env.EMAIL_VERIFICATION_OTP_TTL_SECONDS * 1000);
